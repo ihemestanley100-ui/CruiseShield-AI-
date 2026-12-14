@@ -1,6 +1,8 @@
 """Recovery OS core: rules, eligibility, lifecycle, capabilities."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
 import app.main as main  # noqa: F401  (store fixture binding)
@@ -72,7 +74,19 @@ def test_unknown_method_unsupported(tmp_store):
     assert out["status"] == "UNSUPPORTED_PAYMENT_RAIL"
 
 
-def test_verified_rule_full_ladder(tmp_store):
+def test_verified_rule_full_ladder(tmp_store, monkeypatch):
+    # Time-bomb fix (2026-12-08): the 30-day window is evaluated
+    # against a rolling now(), so the fixed Nov-7 fixture aged out
+    # on Dec 8. Pin the clock inside the ladder instead; the rule
+    # data and the window logic are untouched and still asserted
+    # (aged txn below stays out-of-window).
+    class _FrozenNow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 20, 12, 0,
+                            tzinfo=timezone.utc)
+
+    monkeypatch.setattr(recovery, "datetime", _FrozenNow)
     base = {f: None for f in recovery_rules.FIELDS}
     base.update({"rule_id": "BANK-NG-001", "version": "2.0",
                  "scheme": "bank-rail", "transaction_type":

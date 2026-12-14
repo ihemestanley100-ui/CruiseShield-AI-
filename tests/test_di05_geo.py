@@ -26,10 +26,17 @@ class StubProvider:
         return self.record
 
 
+def _recent():
+    # Relative fixture clock: fixed wall-clock dates expire against the
+    # 30-day STALE_WITHIN_S window (expired 2026-11-29T10:00Z).
+    return (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
+
+
 def _obs(**over):
     base = {"obs_id": "o1", "pathway": "ip_derived", "label": "loc_01",
             "latitude": 6.45, "longitude": 3.39,
-            "observed_at": "2026-10-30T10:00:00Z",
+            "observed_at": _recent(),
             "confidence": "medium", "source": "stub"}
     base.update(over)
     return geo.LocationObservation(**base)

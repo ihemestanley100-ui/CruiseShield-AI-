@@ -72,18 +72,29 @@ def test_full_investigation_journey(client, monkeypatch):
                       headers=W).json()
     assert out["outcome"] == "DISMISSED"
 
-    done = client.post("/api/v1/cases/%s/decisions" % case["case_id"],
-                       json={"decision": "Mark False Positive",
-                             "target_status": "FALSE_POSITIVE",
-                             "reason": "signal dismissed after review",
-                             "actor_id": "judge"},
-                       headers=W).json()
+    proposal = client.post("/api/v1/cases/%s/decisions" % case["case_id"],
+                           json={"decision": "Mark False Positive",
+                                 "target_status": "FALSE_POSITIVE",
+                                 "reason": "signal dismissed after review",
+                                 "actor_id": "judge"},
+                           headers=W)
+    assert proposal.status_code == 202
+    assert proposal.json()["case"]["status"] == "NEW"
+    review_id = proposal.json()["review"]["review_id"]
+    boss_login = client.post("/api/v1/auth/login",
+                             json={"username": "boss",
+                                   "password": "demo-pass-1"})
+    assert boss_login.status_code == 200
+    done = client.post(
+        "/api/v1/cases/%s/reviews/%s/approve" % (case["case_id"],
+                                                 review_id),
+        json={"actor_id": "boss"}, headers=W).json()
     assert done["case"]["status"] == "FALSE_POSITIVE"
 
     trail = client.get("/api/v1/cases/%s/audit"
                        % case["case_id"]).json()["audits"]
     actions = {a["action"] for a in trail}
-    assert {"case.opened", "case.decision"} <= actions
+    assert {"case.opened", "case.decision", "review.approved"} <= actions
     assert client.get("/api/v1/transactions/%s" % txn_id).status_code == 200
 
 
