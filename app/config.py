@@ -390,3 +390,25 @@ if GEO_SUBJECT_PER_DAY <= 0:
     GEO_SUBJECT_PER_DAY = 20
 if GEO_RETENTION_DAYS <= 0:
     GEO_RETENTION_DAYS = 90
+
+
+# Case SLA budgets (CASE-03): resolution targets in HOURS by priority.
+# Owner-tunable; the defaults below are conservative starting points
+# pending owner review (flagged, NOT approved policy). Non-positive
+# or malformed values fall back to defaults (fail-safe, never crash).
+CASE_SLA_HOURS_CRITICAL = _safe_int(
+    os.environ.get("CASE_SLA_HOURS_CRITICAL"), 24)
+CASE_SLA_HOURS_HIGH = _safe_int(
+    os.environ.get("CASE_SLA_HOURS_HIGH"), 72)
+CASE_SLA_HOURS_MEDIUM = _safe_int(
+    os.environ.get("CASE_SLA_HOURS_MEDIUM"), 168)
+CASE_SLA_HOURS_LOW = _safe_int(
+    os.environ.get("CASE_SLA_HOURS_LOW"), 336)
+if CASE_SLA_HOURS_CRITICAL <= 0:
+    CASE_SLA_HOURS_CRITICAL = 24
+if CASE_SLA_HOURS_HIGH <= 0:
+    CASE_SLA_HOURS_HIGH = 72
+if CASE_SLA_HOURS_MEDIUM <= 0:
+    CASE_SLA_HOURS_MEDIUM = 168
+if CASE_SLA_HOURS_LOW <= 0:
+    CASE_SLA_HOURS_LOW = 336

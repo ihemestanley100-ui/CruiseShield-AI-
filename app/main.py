@@ -499,12 +499,15 @@ def _domain_error(exc: ValueError, default_status: int = 400) -> AppError:
     code = code.strip() or "DOMAIN_ERROR"
     status = default_status
     if code in ("CASE_NOT_FOUND", "UNKNOWN_SCENARIO", "UNKNOWN_TRANSACTION",
-                "UNKNOWN_EDGE", "INVESTIGATION_NOT_FOUND"):
+                "UNKNOWN_EDGE", "INVESTIGATION_NOT_FOUND",
+                "REVIEW_NOT_FOUND"):
         status = 404
     if code in ("TENANT_DENIED", "AUTHORIZATION_REQUIRED",
-                "PRODUCTION_REFUSED"):
+                "PRODUCTION_REFUSED", "SELF_APPROVAL_DENIED"):
         status = 403
-    if code == "CONSENT_REQUIRED":
+    if code in ("CONSENT_REQUIRED", "REVIEW_REQUIRED",
+                "REVIEW_PENDING_EXISTS", "REVIEW_ALREADY_RESOLVED",
+                "REVIEW_STALE"):
         status = 409
     return AppError(code, message.strip() or text, status)
 
@@ -4314,13 +4317,16 @@ def get_case(case_id: str, request: Request = None) -> dict[str, Any]:
         _request_ctx(request))
     return {"case": case, "decisions": decisions,
             "allowed_transitions": cases_mod.allowed_transitions(case["status"]),
+            "pending_review": cases_mod.pending_review_for(
+                store, case_id, _request_ctx(request)),
+            "sla": cases_mod.sla_status(case),
             "latest_ai_run": latest_ai_run_for_case(
                 case, _request_ctx(request))}
 
 
 @app.post("/api/v1/cases/{case_id}/decisions")
 def post_decision(case_id: str, body: dict[str, Any],
-                  request: Request) -> dict[str, Any]:
+                  request: Request) -> Any:
     _require_write_token(request)
     try:
         if (body.get("target_status", "") == "CLOSED" and
@@ -4328,6 +4334,19 @@ def post_decision(case_id: str, body: dict[str, Any],
                                 _request_ctx(request).tenant_id)):
             raise AppError("CASE_ON_HOLD",
                            "case under legal hold cannot close", 409)
+        if body.get("target_status", "") in cases_mod.TERMINAL_STATUSES:
+            review, audit = cases_mod.request_review(
+                store, case_id, body.get("decision", ""),
+                body.get("target_status", ""), body.get("reason", ""),
+                _decision_actor(
+                    request, body.get("actor_id", "investigator")),
+                body.get("evidence_viewed", []),
+                body.get("recommendation", ""), _trace(request),
+                actor_role=_decision_actor_role(request),
+                tenant=_request_ctx(request))
+            return JSONResponse(status_code=202, content={
+                "review": review, "audit": audit,
+                "case": store.get_case(case_id)})
         record, audit = cases_mod.record_decision(
             store, case_id, body.get("decision", ""),
             body.get("target_status", ""), body.get("reason", ""),
@@ -4340,6 +4359,80 @@ def post_decision(case_id: str, body: dict[str, Any],
     except ValueError as exc:
         raise _domain_error(exc)
     return {"decision": record, "audit": audit,
+            "case": store.get_case(case_id)}
+
+
+def _review_for_case(case_id: str, review_id: str, ctx) -> dict[str, Any]:
+    """Fetch a review scoped to its case (no cross-case oracle)."""
+    review = cases_mod.get_review(store, review_id, ctx)
+    if review is None or review["case_id"] != case_id:
+        raise AppError("REVIEW_NOT_FOUND", review_id, 404)
+    return review
+
+
+@app.post("/api/v1/cases/{case_id}/reviews/{review_id}/approve")
+def review_approve(case_id: str, review_id: str, body: dict[str, Any],
+                   request: Request) -> dict[str, Any]:
+    """CASE-02: checker approves a pending terminal review (dual control)."""
+    _require_write_token(request)
+    if not isinstance(body, dict):
+        raise AppError("INVALID_BODY",
+                       "request body must be a JSON object", 400)
+    ctx = _request_ctx(request)
+    review = _review_for_case(case_id, review_id, ctx)
+    if (review["target_status"] == "CLOSED" and
+            gov_mod.is_held(store, "case", case_id, ctx.tenant_id)):
+        raise AppError("CASE_ON_HOLD",
+                       "case under legal hold cannot close", 409)
+    try:
+        review, record = cases_mod.resolve_review(
+            store, review_id, True,
+            _decision_actor(request, body.get("actor_id", "investigator")),
+            _decision_actor_role(request), _trace(request), ctx)
+    except ValueError as exc:
+        raise _domain_error(exc)
+    return {"review": review, "decision": record,
+            "case": store.get_case(case_id)}
+
+
+@app.post("/api/v1/cases/{case_id}/reviews/{review_id}/reject")
+def review_reject(case_id: str, review_id: str, body: dict[str, Any],
+                  request: Request) -> dict[str, Any]:
+    """CASE-02: checker rejects a pending terminal review (audited)."""
+    _require_write_token(request)
+    if not isinstance(body, dict):
+        raise AppError("INVALID_BODY",
+                       "request body must be a JSON object", 400)
+    ctx = _request_ctx(request)
+    _review_for_case(case_id, review_id, ctx)
+    try:
+        review, _ = cases_mod.resolve_review(
+            store, review_id, False,
+            _decision_actor(request, body.get("actor_id", "investigator")),
+            _decision_actor_role(request), _trace(request), ctx)
+    except ValueError as exc:
+        raise _domain_error(exc)
+    return {"review": review, "case": store.get_case(case_id)}
+
+
+@app.post("/api/v1/cases/{case_id}/reviews/{review_id}/withdraw")
+def review_withdraw(case_id: str, review_id: str, body: dict[str, Any],
+                    request: Request) -> dict[str, Any]:
+    """CASE-02: maker withdraws their own pending review (audited)."""
+    _require_write_token(request)
+    if not isinstance(body, dict):
+        raise AppError("INVALID_BODY",
+                       "request body must be a JSON object", 400)
+    ctx = _request_ctx(request)
+    _review_for_case(case_id, review_id, ctx)
+    try:
+        review, audit = cases_mod.withdraw_review(
+            store, review_id,
+            _decision_actor(request, body.get("actor_id", "investigator")),
+            _trace(request), ctx)
+    except ValueError as exc:
+        raise _domain_error(exc)
+    return {"review": review, "audit": audit,
             "case": store.get_case(case_id)}
 
 
