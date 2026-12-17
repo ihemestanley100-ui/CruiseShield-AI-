@@ -3,10 +3,19 @@
 Derived layer only: references, no copies, no writes. Uses tmp_store;
 live data/state.json untouched.
 """
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 import app.main as main
 from app import intel_link as link
+
+
+def _recent():
+    # Relative fixture clock: fixed wall-clock dates expire against the
+    # 30-day STALE_WITHIN_S window (expired 2026-11-29T10:00Z).
+    return (datetime.now(timezone.utc) - timedelta(hours=1)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ")
 
 
 def _inv_id(tmp_store):
@@ -95,7 +104,7 @@ def test_investigation_unknown(tmp_store):
 def test_compare_pair_outcomes():
     base = {"obs_id": "o1", "pathway": "ip_derived", "label": "loc_01",
             "latitude": 6.45, "longitude": 3.39,
-            "observed_at": "2026-10-30T10:00:00Z",
+            "observed_at": _recent(),
             "confidence": "medium", "source": "stub"}
     other = dict(base, obs_id="o2")
     same = link.compare_pair(base, other)
@@ -113,7 +122,7 @@ def test_compare_pair_outcomes():
 def test_compare_pair_fails_safe_and_unknown():
     base = {"obs_id": "o1", "pathway": "ip_derived", "label": "loc_01",
             "latitude": 6.45, "longitude": 3.39,
-            "observed_at": "2026-10-30T10:00:00Z",
+            "observed_at": _recent(),
             "confidence": "medium", "source": "stub"}
     no_coords = dict(base, obs_id="o2", latitude=None, longitude=None)
     assert link.compare_pair(base, no_coords)["outcome"] \

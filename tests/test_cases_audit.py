@@ -69,8 +69,18 @@ def test_oversized_actor_and_recommendation_rejected(tmp_path):
 
 def test_false_positive_is_terminal(tmp_path):
     store = Store(tmp_path / "state.json")
-    cases_mod.record_decision(store, "case_84721", "Mark False Positive",
-                              "FALSE_POSITIVE", "Unconnected transfer.", "inv1")
+    with pytest.raises(ValueError, match="REVIEW_REQUIRED"):
+        cases_mod.record_decision(store, "case_84721",
+                                  "Mark False Positive",
+                                  "FALSE_POSITIVE",
+                                  "Unconnected transfer.", "inv1")
+    review, _ = cases_mod.request_review(
+        store, "case_84721", "Mark False Positive",
+        "FALSE_POSITIVE", "Unconnected transfer.", "inv1")
+    assert review["status"] == "PENDING"
+    assert store.get_case("case_84721")["status"] == "NEW"
+    cases_mod.resolve_review(store, review["review_id"], True, "inv2")
+    assert store.get_case("case_84721")["status"] == "FALSE_POSITIVE"
     with pytest.raises(ValueError, match="INVALID_TRANSITION"):
         cases_mod.record_decision(store, "case_84721", "Monitor", "TRIAGED",
                                   "Reopen.", "inv1")
